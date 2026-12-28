@@ -31,7 +31,10 @@ test('readConfig refuses a named file that is missing, and JSON that does not pa
   await assert.rejects(readConfig(dir), refusal(2, e => assert.match(e.message, /relaycade\.json/)));
 });
 
-test('tokenFile follows XDG_CONFIG_HOME, then ~/.config, and APPDATA on Windows', () => {
+test('tokenFile follows XDG_CONFIG_HOME on every system, then APPDATA on Windows and ~/.config elsewhere', () => {
+  // Whoever sets XDG_CONFIG_HOME means it, on Windows too. Without it, Windows keeps settings under APPDATA.
+  assert.equal(tokenFile({XDG_CONFIG_HOME:'/x', APPDATA:'C:\\A', HOME:'/h'}, 'win32'), join('/x', 'relaycade', 'token'));
+  assert.equal(tokenFile({HOME:'/h'}, 'win32'), join('/h', 'AppData', 'Roaming', 'relaycade', 'token'));
   assert.equal(tokenFile({XDG_CONFIG_HOME:'/x', HOME:'/h'}, 'linux'), join('/x', 'relaycade', 'token'));
   assert.equal(tokenFile({HOME:'/h'}, 'linux'), join('/h', '.config', 'relaycade', 'token'));
   assert.equal(tokenFile({HOME:'/h'}, 'darwin'), join('/h', '.config', 'relaycade', 'token'));

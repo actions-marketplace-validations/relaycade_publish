@@ -24,9 +24,11 @@ export async function readConfig(cwd, file) {
   return config;
 }
 
+// Where the saved token is kept: under XDG_CONFIG_HOME when that is set, on any system; otherwise under APPDATA on
+// Windows and ~/.config everywhere else.
 export function tokenFile(env = process.env, platform = process.platform) {
   const userHome = env.HOME || env.USERPROFILE || homedir();
-  const folder = platform === 'win32' ? env.APPDATA || join(userHome, 'AppData', 'Roaming') : env.XDG_CONFIG_HOME || join(userHome, '.config');
+  const folder = env.XDG_CONFIG_HOME || (platform === 'win32' ? env.APPDATA || join(userHome, 'AppData', 'Roaming') : join(userHome, '.config'));
   return join(folder, 'relaycade', 'token');
 }
 
