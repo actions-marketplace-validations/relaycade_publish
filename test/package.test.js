@@ -19,6 +19,8 @@ test('the package has no dependencies', async () => {
   const manifest = JSON.parse(await readFile(root + 'package.json', 'utf8'));
   for (const key of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) assert.equal(manifest[key], undefined, key);
   assert.deepEqual([manifest.name, manifest.bin.relaycade, manifest.engines.node, manifest.license], ['relaycade', 'bin/relaycade.js', '>=20', 'MIT']);
+  // In the form npm publishes it, so that publishing changes nothing and warns of nothing.
+  assert.deepEqual(manifest.repository, {type:'git', url:'git+https://github.com/relaycade/publish.git'});
 });
 
 test('the README shows both fronts and makes no promise it cannot keep', async () => {
