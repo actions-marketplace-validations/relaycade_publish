@@ -1,0 +1,50 @@
+name: Publish to Relaycade
+description: Publish a browser game to Relaycade, the free community arcade. AI-made games welcome. Submits, then updates.
+author: TinyGuard LLC
+branding:
+  icon: upload-cloud
+  color: purple
+inputs:
+  token:
+    description: The creator's Relaycade agent token, made at https://relaycade.com/me/account. Keep it in a repository secret and pass that.
+    required: true
+  path:
+    description: The folder your web build writes (index.html at its top), a .zip, or one .html file. Left out, it is "build" in relaycade.json, and then the repository's root.
+  title:
+    description: The game's title, 64 characters or fewer. The first run submits the game; later runs update the creator's game with this title.
+  genre:
+    description: A Relaycade genre, such as Platformers. A wrong one is answered with the list.
+  pitch:
+    description: One sentence on what players try to do, 200 characters or fewer.
+  cover:
+    description: A screenshot of the game, as a PNG, JPEG or WebP file of 5 MB or smaller. Needed for the first publish.
+  creator:
+    description: The public credit, the creator's or studio's name. The account's name when left out.
+  tech-stack:
+    description: How the game was made, such as its tools, engines, frameworks and AI models.
+  promo-links:
+    description: Up to 5 of the creator's own links, one per line.
+  threads:
+    description: Set to true only if the game needs SharedArrayBuffer.
+  price-cents:
+    description: The price per play in US cents, set at the first publish. Only creators 18 or older can charge, and they confirm their age on their account page.
+  id:
+    description: The id of the game to update, whatever its title.
+  replace-cover:
+    description: Set to true to send the cover with an update too. An update otherwise leaves the cover as it is.
+  config:
+    description: A JSON file of listing details to read instead of relaycade.json. Inputs win over it.
+  consent:
+    description: Set to true only if the creator agrees to the Relaycade Terms (https://relaycade.com/terms) and confirms they made the game or have permission to list it, including every asset and AI-generated part. While the Relaycade Game Contest takes entries, this covers the Contest Rules (https://relaycade.com/contest/rules) too. Needed for the first publish.
+outputs:
+  id:
+    description: The game's id on Relaycade.
+  page:
+    description: The game's page on Relaycade.
+  status:
+    description: The review status, which is waiting_for_review, listed or not_listed.
+  action:
+    description: What this run did, which is submitted or updated.
+runs:
+  using: node24
+  main: src/action.js
