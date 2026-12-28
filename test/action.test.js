@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { readFile, writeFile, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { runAction } from '../src/action.js';
@@ -31,11 +31,11 @@ async function act(site, inputs, cwd) {
 }
 const first = {path:'game.html', title:'Lantern Run', genre:'Platformers', pitch:'Carry the lantern to the summit.', cover:'cover.png', consent:'true'};
 
-test('action.yml runs src/action.js on node24, and its inputs are the ones the code reads', async () => {
+test('action.yml runs src/main.js on node24, and its inputs are the ones the code reads', async () => {
   const yml = await readFile(here('../action.yml'), 'utf8'), code = await readFile(here('../src/action.js'), 'utf8');
   assert.match(yml, /^name: Publish to Relaycade$/m);
   assert.match(yml, /^  using: node24$/m);
-  assert.match(yml, /^  main: src\/action\.js$/m);
+  assert.match(yml, /^  main: src\/main\.js$/m);
   const section = (from, to) => yml.slice(yml.indexOf('\n' + from + ':\n'), yml.indexOf('\n' + to + ':\n'));
   const keys = text => [...text.matchAll(/^  ([a-z-]+):$/gm)].map(match => match[1]).sort();
   // The code reads an input with input('name'), or yes('name') for one that is true or false.
@@ -63,6 +63,9 @@ test('inputs become a publish and outputs are written', () => withSite({contest:
   assert.equal(output, 'id=' + id + '\npage=' + site.url + '/g/' + id + '\nstatus=waiting_for_review\naction=submitted\n');
   for (const words of [site.url + '/g/' + id, 'waiting for review', 'Tell the creator: this game is a free entry.']) assert.ok(summary.includes(words), words);
   assert.ok(log.includes('Submitted "Lantern Run" to Relaycade for review.'));
+  assert.match(log, /^Sending .*game\.html, \d+ bytes\.$/m);
+  // With consent standing in the workflow, a changed title would submit a second game; the id is what prevents it.
+  for (const text of [log, summary]) assert.ok(text.includes('id: ' + id), 'says to pin the id');
   assert.equal(site.agents.at(-1), 'relaycade-action/' + version);
 }));
 
@@ -145,10 +148,29 @@ test('a missing or malformed token fails the step without echoing it', () => wit
   assert.deepEqual(site.calls, []);
 }));
 
-test('the action file runs on its own', () => withSite({}, async site => {
-  const env = await step(site, first), cwd = await project();
-  const {stdout} = await promisify(execFile)(process.execPath, [here('../src/action.js')], {env:{...env, PATH:process.env.PATH, GITHUB_WORKSPACE:cwd}});
+// GitHub runs the file action.yml names. It runs the step whatever path it was started by; a file that first checks
+// whether it is the main one would do nothing, and pass, the day that check is wrong.
+test('the file GitHub runs publishes, and fails the step when the site refuses', () => withSite({}, async site => {
+  const env = await step(site, first), cwd = await project(), main = here('../src/main.js');
+  const node = (file, more = {}) => promisify(execFile)(process.execPath, [file], {cwd:dirname(main), env:{...env, PATH:process.env.PATH, GITHUB_WORKSPACE:cwd, ...more}});
+  const {stdout} = await node(main);
   assert.ok(stdout.includes('Submitted "Lantern Run" to Relaycade for review.'));
   assert.match(await readFile(env.GITHUB_OUTPUT, 'utf8'), /^action=submitted$/m);
-  await assert.rejects(promisify(execFile)(process.execPath, [here('../src/action.js')], {env:{...env, PATH:process.env.PATH, GITHUB_WORKSPACE:cwd, INPUT_GENRE:'Jumping', INPUT_TITLE:'Ember Circuit'}}), error => error.code === 1);
+  // Started by a relative path, as a runner may.
+  assert.ok((await node('main.js')).stdout.includes('Updated "Lantern Run" on Relaycade.'));
+  await assert.rejects(node(main, {INPUT_GENRE:'Jumping', INPUT_TITLE:'Ember Circuit'}), error => error.code === 1);
+}));
+
+test('loading the Action\'s code does not run it', async () => {
+  const code = await readFile(here('../src/action.js'), 'utf8');
+  assert.doesNotMatch(code, /process\.argv|process\.exitCode/);
+  assert.match(await readFile(here('../src/main.js'), 'utf8'), /process\.exitCode = await runAction\(\);/);
+});
+
+test('an unnamed repository root with package.json fails the step and says to name the folder', () => withSite({}, async site => {
+  const cwd = await folder({'index.html':page, 'cover.png':png, 'package.json':'{}'});
+  const refused = await act(site, {...first, path:''}, cwd);
+  assert.equal(refused.code, 1);
+  assert.match(refused.log, /^::error::.*package\.json.*path: dist/m);
+  assert.equal((await act(site, {...first, path:'.'}, cwd)).code, 0);
 }));

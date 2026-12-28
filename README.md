@@ -39,11 +39,13 @@ Relaycade lists browser games made with any tool, AI tools included.
 
 ```text
 $ npx relaycade publish dist --title "Lantern Run" --genre Platformers --pitch "…" --cover cover.png --consent
+Sending 14 files from /home/moss/lantern-run/dist as a ZIP of 3.2 MB.
 Submitted "Lantern Run" to Relaycade for review.
 Page:   https://relaycade.com/g/lantern-run-1a2b3c4d
 Review: waiting for review
 Id:     lantern-run-1a2b3c4d
 Submitted. A person checks every game before it is listed; until then only the creator can open its page.
+To keep updating this game if it is renamed, give its id: "id": "lantern-run-1a2b3c4d" in relaycade.json, --id lantern-run-1a2b3c4d, or id: lantern-run-1a2b3c4d in the GitHub Action.
 ```
 
 The first publish submits the game. Publishing again updates the game of yours with the same title, or the one `--id` names. A listed game keeps playing as it is until a person approves the change.
@@ -56,9 +58,11 @@ Node 20 or later is needed. The package has no dependencies.
 
 - the folder your web build writes, with `index.html` at its top (the CLI makes the ZIP)
 - a `.zip` of a web build, sent as it is
-- one self-contained `.html` file, 15 MB or smaller
+- one self-contained `.html` file, saved as UTF-8, 15 MB or smaller
 
 Left out, it is `build` in `relaycade.json`, and then the current folder.
+
+Every file in a published folder is served to players, so name the folder the build writes, not the project. A folder nobody named that holds `package.json` is refused for that reason; `relaycade publish .` publishes it anyway. The first line the command prints says what it is sending.
 
 A game runs in a sandbox at its own address and cannot load anything from other sites, so it must carry its own scripts, pictures and sounds. A build is at most 1,000 files, 200 MB as a ZIP and 500 MB unpacked.
 
@@ -95,7 +99,13 @@ Flags win over the file. A `relaycade.json` beside the game keeps the command sh
 }
 ```
 
-After the first publish the CLI prints the game's id. Add it as `"id"` if the game may be renamed, so later publishes still find it.
+After the first publish the CLI prints the game's id. Add it as `"id"` if the game may be renamed, so later publishes still find it. A title that only found the game is never sent on, so typing it with other capitals does not rename the listing; to rename a game, give its `id` and the new title.
+
+### When an upload does not finish
+
+A build goes up in parts of 50 MB. A part that fails is sent again twice, after short pauses. The last part is sent once, because Relaycade takes it once.
+
+If the upload still cannot finish, Relaycade keeps the unfinished upload for a day or two. Until it clears, a first publish finds its title held, and an update finds a new file for the game refused. Publish again after that, or publish a new game under another title. `relaycade status` shows whether the game arrived after all.
 
 ### Consent
 
@@ -109,7 +119,7 @@ Without the flag, the CLI asks at a terminal and stops anywhere else. Updates ne
 relaycade status [id]   The review status of your games, or of one
 relaycade charts        What players are voting for (--sort week|all|new, --limit <n>)
 relaycade contest       The Relaycade Game Contest now: dates, prize, who can win, standings
-relaycade login         Save an agent token on this computer; it is also read from stdin
+relaycade login         Save an agent token on this computer (typed without being shown, or read from stdin)
 relaycade logout        Forget it
 ```
 
@@ -153,7 +163,7 @@ Run it on a release or by hand, not on every commit. Each publish is a change th
 | Input | |
 |---|---|
 | `token` | The creator's agent token. Required. Pass a secret. |
-| `path` | The build folder, a `.zip` or one `.html` file. Left out, it is `build` in `relaycade.json`, and then the repository's root. |
+| `path` | The build folder, a `.zip` or one `.html` file. Left out, it is `build` in `relaycade.json`, and then the repository's root, which is refused if it holds `package.json`: name the build folder, or `.` to publish the root as it is. |
 | `title`, `genre`, `pitch`, `cover` | As above. Needed for the first publish. |
 | `creator`, `tech-stack`, `threads`, `price-cents`, `id` | As above. |
 | `promo-links` | The creator's own links, one per line. |
@@ -168,7 +178,7 @@ Run it on a release or by hand, not on every commit. Each publish is a change th
 | `status` | `waiting_for_review`, `listed` or `not_listed`. |
 | `action` | `submitted` or `updated`. |
 
-The step also writes a job summary with the page and the review status.
+The step also writes a job summary with the page and the review status. After the first run, add the id it prints as `id:` so that a later change of `title:` renames the game instead of submitting a second one.
 
 ## For AI agents
 

@@ -1,0 +1,2 @@
+# The same bytes on every system: the tests compare files, and the command starts from a #! line.
+* text=auto eol=lf

@@ -48,20 +48,20 @@ test('a first publish of one HTML file submits it with its cover', () => withSit
   assert.equal(result.id, site.games[0].id);
   assert.equal(result.page, site.url + '/g/' + result.id);
   assert.match(result.message, /A person checks every game/);
-  assert.deepEqual(result.notes, []);
+  assert.equal(result.notes.length, 1, 'only the note on pinning the id');
   assert.equal(site.uploads.length, 0);
 }));
 
-test('a first publish of a folder sends the cover, then the ZIP in parts', () => withSite({partSize:1024}, async site => {
+// The cover goes with submit_game, where the site checks the picture before it holds the title. Sent afterwards, a
+// picture the site cannot read would leave the title held by an upload that can never finish.
+test('a first publish of a folder sends the cover with the listing, then the ZIP in parts', () => withSite({partSize:1024}, async site => {
   const result = await run(site, await project());
   assert.deepEqual(tools(site), ['check_review_status', 'submit_game']);
   const {args} = site.calls[1], zip = site.zips[result.id];
   assert.equal(args.zip_size, zip.length);
-  assert.equal(args.cover_base64, undefined);
+  assert.equal(args.cover_base64, png.toString('base64'));
   assert.equal(args.html, undefined);
-  assert.deepEqual([site.uploads[0].part, site.uploads[0].type], ['cover', 'image/png']);
-  assert.ok(site.uploads[0].bytes.equals(png));
-  const parts = site.uploads.slice(1).map(u => u.part);
+  const parts = site.uploads.map(u => u.part);
   assert.ok(parts.length >= 3);
   assert.deepEqual(parts, parts.map((_, n) => n + 1));
   assert.deepEqual([...unzip(zip).keys()], ['game.js', 'index.html']);
@@ -71,7 +71,7 @@ test('a first publish of a folder sends the cover, then the ZIP in parts', () =>
 
 test('a ZIP that is an exact multiple of part_size sends no empty part', () => withSite({partSize:1024}, async site => {
   const zip = zipOf(2048), result = await run(site, await project({'build.zip':zip}), {details:{build:'build.zip'}});
-  assert.deepEqual(site.uploads.map(u => [u.part, u.bytes.length]), [['cover', png.length], [1, 1024], [2, 1024]]);
+  assert.deepEqual(site.uploads.map(u => [u.part, u.bytes.length]), [[1, 1024], [2, 1024]]);
   assert.equal(result.action, 'submitted');
 }));
 
@@ -88,6 +88,9 @@ test('publishing again updates the game with the same title', () => withSite({ga
   assert.equal(args.id, 'lantern-run-1a2b3c4d');
   assert.equal(args.html, page);
   assert.equal(args.consent, undefined);
+  // The title only found the game. Sent on, it would rename the listing to what was typed.
+  assert.equal(args.title, undefined);
+  assert.equal(site.games[0].title, 'Lantern Run');
   assert.equal(result.action, 'updated');
   assert.equal(result.id, 'lantern-run-1a2b3c4d');
   assert.equal(result.status, 'listed');
@@ -145,7 +148,11 @@ test('an update ignores price_cents and says so', () => withSite({games:[listed]
 }));
 
 test('an unfinished earlier upload stops with a plain message', () => withSite({games:[{id:'lantern-run-0', title:'Lantern Run', review:{status:'uploading'}}]}, async site => {
-  await assert.rejects(run(site, await project()), refusal(e => assert.match(e.message, /did not finish/)));
+  await assert.rejects(run(site, await project()), refusal(e => {
+    assert.match(e.message, /did not finish/);
+    assert.match(e.message, /a day or two/);
+    assert.doesNotMatch(e.message, /tomorrow/);
+  }));
   assert.deepEqual(tools(site), ['check_review_status']);
 }));
 
@@ -233,4 +240,87 @@ test('the build defaults to the folder itself', () => withSite({partSize:1024}, 
   const cwd = await folder({'index.html':page, 'cover.png':png, 'relaycade.json':'{}', '.env':'SECRET=1'});
   const result = await publish({api:client({token, base:site.url}), cwd, consent:true, details:{...details, build:undefined}});
   assert.deepEqual([...unzip(site.zips[result.id]).keys()], ['cover.png', 'index.html']);
+}));
+
+const quiet = site => client({token, base:site.url, sleep:async () => {}});
+
+test('a first upload that cannot be finished says what Relaycade now holds', () => withSite({partSize:1024, failPart:1, failTimes:9}, async site => {
+  await assert.rejects(run(site, await project(), {api:quiet(site)}), refusal(e => {
+    assert.match(e.message, /^Could not reach Relaycade .* while sending part 1 of the ZIP/);
+    assert.match(e.message, /keeps the unfinished upload, and the title with it, for a day or two/);
+    assert.match(e.message, /relaycade status/);
+    assert.doesNotMatch(e.message, /try again\./);
+    assert.ok(!e.message.includes('f'.repeat(48)));
+    assert.equal(e.unreached, true);
+  }));
+  assert.equal(site.attempts[1], 3);
+}));
+
+test('an update whose upload cannot be finished says a new file is refused for a while', () => withSite({games:[listed], partSize:1024, failPart:2, failTimes:9}, async site => {
+  await assert.rejects(run(site, await project(), {api:quiet(site), consent:false}), refusal(e => {
+    assert.match(e.message, /while sending part 2 of the ZIP/);
+    assert.match(e.message, /for a day or two, and until then it refuses a new file for this game/);
+    assert.doesNotMatch(e.message, /title with it/);
+  }));
+}));
+
+test('a refusal in the site\'s own words is passed on as it is', () => withSite({partSize:1024}, async site => {
+  const cwd = await project({'bad.zip':Buffer.alloc(2000, 7)});
+  await assert.rejects(run(site, cwd, {details:{build:'bad.zip'}}), refusal(e => {
+    assert.match(e.message, /^That is not a ZIP file, or it is incomplete\./);
+    assert.doesNotMatch(e.message, /a day or two/);
+    assert.equal(e.field, 'game');
+  }));
+}));
+
+test('an HTML file that is not UTF-8 is refused before sending', () => withSite({}, async site => {
+  const cwd = await project({'latin.html':Buffer.from('<!doctype html><title>Caf\xe9</title>', 'latin1')});
+  await assert.rejects(run(site, cwd, {details:{build:'latin.html'}}), refusal(e => {
+    assert.match(e.message, /UTF-8/);
+    assert.equal(e.field, 'game');
+  }));
+  assert.deepEqual(tools(site), []);
+  // A byte-order mark is not part of the page.
+  const marked = await project({'marked.html':Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(page)])});
+  await run(site, marked, {details:{build:'marked.html'}});
+  assert.equal(site.calls.at(-1).args.html, page);
+}));
+
+test('publish says what it is about to send, and reports it', () => withSite({partSize:1024}, async site => {
+  const cwd = await project({'game.zip':zipOf(1500)}), said = [];
+  const say = line => said.push([line, site.calls.length]);
+  const built = await run(site, cwd, {say});
+  assert.deepEqual(built.sent, {from:join(cwd, 'dist'), files:2, bytes:site.zips[built.id].length});
+  const page1 = await run(site, cwd, {say, details:{title:'Ember Circuit', build:'game.html'}});
+  assert.deepEqual(page1.sent, {from:join(cwd, 'game.html'), bytes:page.length});
+  const zipped = await run(site, cwd, {say, details:{title:'Third Game', build:'game.zip'}});
+  assert.deepEqual(zipped.sent, {from:join(cwd, 'game.zip'), bytes:1500});
+  assert.deepEqual(said.map(([line]) => line), [
+    'Sending 2 files from ' + join(cwd, 'dist') + ' as a ZIP of ' + (built.sent.bytes / 1024).toFixed(1) + ' KB.',
+    'Sending ' + join(cwd, 'game.html') + ', ' + page.length + ' bytes.',
+    'Sending ' + join(cwd, 'game.zip') + ', 1.5 KB.']);
+  // Said before anything goes to the site.
+  assert.equal(said[0][1], 0);
+}));
+
+test('a project folder is not published unless it is named', () => withSite({partSize:1024}, async site => {
+  const cwd = await folder({'index.html':page, 'cover.png':png, 'package.json':'{}', 'src/main.ts':'let secret = 1;'});
+  const api = client({token, base:site.url});
+  await assert.rejects(publish({api, cwd, consent:true, details:{...details, build:undefined}}), refusal(e => {
+    assert.match(e.message, /package\.json/);
+    assert.match(e.message, /relaycade publish dist/);
+    assert.match(e.message, /path: dist/);
+    assert.equal(e.exit, 2);
+    assert.equal(e.field, 'game');
+  }));
+  assert.deepEqual(tools(site), []);
+  const result = await publish({api, cwd, consent:true, details:{...details, build:'.'}});
+  assert.deepEqual([...unzip(site.zips[result.id]).keys()], ['cover.png', 'index.html', 'package.json', 'src/main.ts']);
+}));
+
+test('a first publish says how to pin the game by its id; an update does not', () => withSite({games:[]}, async site => {
+  const cwd = await project(), first = await run(site, cwd, {details:{build:'game.html'}});
+  assert.equal(first.notes.length, 1);
+  for (const words of ['"id": "' + first.id + '"', '--id ' + first.id, 'id: ' + first.id]) assert.ok(first.notes[0].includes(words), words);
+  assert.deepEqual((await run(site, cwd, {details:{build:'game.html'}})).notes, []);
 }));

@@ -1,7 +1,6 @@
 // The Publish to Relaycade Action: a workflow step's inputs in, publish(), and the step's outputs, summary and log out.
+// main.js runs it.
 import { appendFile } from 'node:fs/promises';
-import { realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { Refusal } from './errors.js';
 import { baseURL, client, version } from './api.js';
 import { readConfig, checkToken } from './config.js';
@@ -31,7 +30,7 @@ export async function runAction({env = process.env, cwd = env.GITHUB_WORKSPACE |
       id:input('id'), build:input('path'), promo_links:links.length ? links : '', threads:yes('threads') || '', price_cents:input('price-cents') && Number(input('price-cents'))};
     for (const [key, value] of Object.entries(given)) if (value !== '') details[key] = value;
 
-    const result = await publish({api, cwd, details, consent:yes('consent'), replaceCover:yes('replace-cover')});
+    const result = await publish({api, cwd, details, consent:yes('consent'), replaceCover:yes('replace-cover'), say});
     const name = details.title ? '"' + String(details.title).trim() + '"' : 'the game', submitted = result.action === 'submitted';
     const said = [result.message, result.contest?.message, ...result.notes].filter(Boolean);
     say(submitted ? 'Submitted ' + name + ' to Relaycade for review.' : 'Updated ' + name + ' on Relaycade.');
@@ -48,5 +47,3 @@ export async function runAction({env = process.env, cwd = env.GITHUB_WORKSPACE |
     return 1;
   }
 }
-
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await runAction();

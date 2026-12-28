@@ -25,6 +25,8 @@ Publish
   path is the folder your web build writes (index.html at its top), a .zip, or one .html file.
   Left out, it is "build" in relaycade.json, and then the current folder. From a folder, files and
   folders whose names start with a dot, node_modules, relaycade.json and symbolic links are left out.
+  Every other file in it is served to players, so name the folder the build writes, not the project:
+  a folder nobody named that holds package.json is refused ("relaycade publish ." publishes it anyway).
 
   The first publish submits the game. Publishing again updates the game of yours with the same
   title, or the one --id names. A listed game keeps playing as it is until a person approves the change.
@@ -49,7 +51,7 @@ Publish
 Token
   Publishing acts for one creator. They make an agent token on their account page,
   ${home}/me/account, and give it as RELAYCADE_TOKEN or with "relaycade login"
-  (which also reads it from stdin). Reading the charts and the contest needs no token.
+  (typed without being shown, or read from stdin). Reading the charts and the contest needs no token.
 
 Everywhere
   --json                Print one JSON object instead of text; a failure is {"error", "field"}
@@ -98,6 +100,30 @@ export async function run(argv, {env = process.env, cwd = process.cwd(), stdin =
       return await new Promise(resolve => { lines.once('close', () => setImmediate(resolve, '')); lines.question(prompt).then(resolve, () => resolve('')); });
     } finally { lines.close(); }
   }
+  // A token typed or pasted at the terminal, which is told not to show it: a token on screen ends up in recordings and
+  // scrollback. Without its own echo the terminal sends each key as it is, so Enter, rubbing out and Ctrl-C are read
+  // here. Ctrl-C and Ctrl-D give nothing.
+  function hidden(prompt) {
+    return new Promise(resolve => {
+      let text = '';
+      const raw = typeof stdin.setRawMode === 'function';
+      const finish = value => { stdin.off('data', take); stdin.off('end', ended); if (raw) stdin.setRawMode(false); stdin.pause(); stdout.write('\n'); resolve(value); };
+      const ended = () => finish(text);
+      function take(chunk) {
+        for (const key of String(chunk)) {
+          if (key === '\r' || key === '\n') return finish(text);
+          if (key === '\u0003' || key === '\u0004') return finish('');
+          text = key === '\u007f' || key === '\b' ? text.slice(0, -1) : text + key;
+        }
+      }
+      // Echo goes off before the prompt appears, so a token that arrives the moment it does is not shown either.
+      if (raw) stdin.setRawMode(true);
+      stdout.write(prompt);
+      stdin.on('data', take);
+      stdin.once('end', ended);
+      stdin.resume();
+    });
+  }
   // The first line that arrives on stdin, or everything before it ends. An agent's shell often leaves stdin open and
   // silent, so this gives up after `wait` rather than hang.
   function piped() {
@@ -127,7 +153,8 @@ export async function run(argv, {env = process.env, cwd = process.cwd(), stdin =
       for (const [key, value] of Object.entries(given)) if (value !== undefined) details[key] = value;
       const api = await signedIn(baseURL(env));
       const confirm = async agreement => { say(agreement); return /^y(es)?$/i.test((await ask('Does the creator agree? [y/N] ')).trim()); };
-      const result = await publish({api, cwd, details, consent:values.consent === true, replaceCover:values['replace-cover'] === true, confirm:terminal && !json ? confirm : undefined});
+      const result = await publish({api, cwd, details, consent:values.consent === true, replaceCover:values['replace-cover'] === true, confirm:terminal && !json ? confirm : undefined,
+        say:json ? undefined : say});
       if (json) return say(JSON.stringify(result));
       const name = details.title ? '"' + String(details.title).trim() + '"' : 'the game';
       say(result.action === 'submitted' ? 'Submitted ' + name + ' to Relaycade for review.' : 'Updated ' + name + ' on Relaycade.');
@@ -135,7 +162,6 @@ export async function run(argv, {env = process.env, cwd = process.cwd(), stdin =
       say('Review: ' + words(result.status));
       say('Id:     ' + result.id);
       for (const line of [result.message, result.contest?.message, ...result.notes]) if (line) say(line);
-      if (result.action === 'submitted') say('To keep updating this game if it is renamed, add "id": "' + result.id + '" to relaycade.json, or pass --id ' + result.id + '.');
     },
 
     async status({positionals}) {
@@ -192,7 +218,7 @@ export async function run(argv, {env = process.env, cwd = process.cwd(), stdin =
       if (positionals.length) throw usage('login takes no arguments. It reads the token from the terminal or from stdin.');
       const base = baseURL(env);
       if (terminal) say('Make an agent token on your Relaycade account page: ' + base + '/me/account');
-      const typed = terminal ? await ask('Paste the agent token: ') : await piped();
+      const typed = terminal ? await hidden('Paste the agent token (it is not shown): ') : await piped();
       if (!typed.trim()) throw new Refusal('No token arrived. Type it at a terminal, pipe it in (relaycade login < token.txt), or skip login and set RELAYCADE_TOKEN. ' + tokenHelp(base), {exit:3});
       const token = checkToken(typed), {games = []} = await client({token, base}).tool('check_review_status');
       const file = await saveToken(token, env);

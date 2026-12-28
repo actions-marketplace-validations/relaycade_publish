@@ -11,7 +11,8 @@ const same = text => String(text ?? '').trim().replace(/\s+/g, ' ').toLowerCase(
 // partSize: what a ZIP is cut into. failPart: the part whose connection drops the first time it arrives.
 // contest: a contest note to add to a hosted submission's answer, which also makes get_contest say entries are open.
 // gateway: answer every tool call with a proxy's HTML error page.
-export async function fakeSite({games = [], partSize = 1024, failPart, contest, gateway = false} = {}) {
+// failTimes: how many times that part drops. stall: tool calls are never answered.
+export async function fakeSite({games = [], partSize = 1024, failPart, failTimes = 1, contest, gateway = false, stall = false} = {}) {
   const site = {token, calls:[], uploads:[], attempts:{}, games:games.map(game => ({...game})), agents:[]};
   const open = new Map();
   let made = 0;
@@ -78,7 +79,8 @@ export async function fakeSite({games = [], partSize = 1024, failPart, contest, 
     const part = Number(which), count = Math.ceil(up.size / partSize);
     const drop = () => { open.delete(id); answer(503, {error:'The upload did not finish. Check your connection and submit the game again.'}); };
     if (!(Number.isInteger(part) && part >= 1 && part <= count)) return answer(404, {error:'This upload has ended. Please submit the game again.'});
-    if (part === count && !up.update && !up.cover) return answer(400, {error:'Send the cover picture to the upload address with ?part=cover before the last part of the ZIP.', field:'cover'});
+    // As the site words it: with the upload address, key and all.
+    if (part === count && !up.update && !up.cover) return answer(400, {error:'Send the cover picture to ' + site.url + url.pathname + '?part=cover before the last part of the ZIP.', field:'cover'});
     if (body.length !== (part < count ? partSize : up.size - (count - 1) * partSize)) return drop();
     up.got.set(part, body);
     if (part < count) return answer(200, {});
@@ -106,10 +108,11 @@ export async function fakeSite({games = [], partSize = 1024, failPart, contest, 
       if (request.method === 'POST' && url.pathname.startsWith('/api/v1/uploads/')) {
         const which = url.searchParams.get('part');
         site.attempts[which] = (site.attempts[which] ?? 0) + 1;
-        if (String(failPart) === which && site.attempts[which] === 1) return request.socket.destroy();
+        if (String(failPart) === which && site.attempts[which] <= failTimes) return request.socket.destroy();
         return upload(request, url, body, answer);
       }
       if (request.method === 'POST' && url.pathname === '/mcp') {
+        if (stall) return;
         if (gateway) { response.writeHead(502, {'Content-Type':'text/html'}); return response.end('<html><h1>Bad gateway</h1></html>'); }
         const message = JSON.parse(body.toString()), {name, arguments:args = {}} = message.params ?? {};
         site.calls.push({tool:name, args, auth:request.headers.authorization});

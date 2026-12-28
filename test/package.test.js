@@ -12,7 +12,7 @@ test('the package holds what it needs and nothing else', async () => {
   // npm 12 prints one object keyed by package name; earlier versions print a list.
   const packed = JSON.parse(stdout), entry = Array.isArray(packed) ? packed[0] : Object.values(packed)[0];
   assert.deepEqual(entry.files.map(file => file.path).sort(), ['LICENSE', 'README.md', 'action.yml', 'bin/relaycade.js', 'package.json',
-    'src/action.js', 'src/api.js', 'src/cli.js', 'src/config.js', 'src/errors.js', 'src/publish.js', 'src/zip.js']);
+    'src/action.js', 'src/api.js', 'src/cli.js', 'src/config.js', 'src/errors.js', 'src/main.js', 'src/publish.js', 'src/zip.js']);
 });
 
 test('the package has no dependencies', async () => {
@@ -25,7 +25,8 @@ test('the README shows both fronts and makes no promise it cannot keep', async (
   const readme = await readFile(root + 'README.md', 'utf8');
   for (const words of ['npx relaycade publish', 'uses: relaycade/publish@v1', 'RELAYCADE_TOKEN', 'consent: true', 'workflow_dispatch', 'types: [published]',
     'https://relaycade.com/me/account', 'https://relaycade.com/terms', 'https://relaycade.com/contest/rules', 'https://relaycade.com/ai-policy', 'https://relaycade.com/agents',
-    'Credit sales have not opened yet', '--replace-cover', 'relaycade.json']) assert.ok(readme.includes(words), words);
+    'Credit sales have not opened yet', '--replace-cover', 'relaycade.json', 'a day or two', 'package.json', 'UTF-8']) assert.ok(readme.includes(words), words);
+  assert.doesNotMatch(readme, /tomorrow|up to a day/, 'an unfinished upload is held a day or two');
   assert.doesNotMatch(readme, /\$\s?\d/, 'no prize amounts');
   assert.doesNotMatch(readme, /\d\s?%/, 'no share');
   assert.doesNotMatch(readme, /on:\s*\[?\s*push/, 'the example does not publish on every push');

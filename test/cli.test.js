@@ -21,8 +21,9 @@ const tools = site => site.calls.map(call => call.tool);
 
 // Runs the command as a person or an agent would, and gives back what it printed and its exit code.
 // site: the fake site to talk to, with its token. typed: what arrives on stdin. terminal: stdin and stdout are a terminal.
-async function cli(args, {site, cwd, env, typed = '', terminal = false, stdin = Readable.from([typed]), wait} = {}) {
-  const collect = () => ({text:'', isTTY:terminal, write(chunk) { this.text += chunk; return true; }});
+// seen: a list that is given each thing written to stdout as it is written, for a test that minds the order.
+async function cli(args, {site, cwd, env, typed = '', terminal = false, stdin = Readable.from([typed]), wait, seen} = {}) {
+  const collect = () => ({text:'', isTTY:terminal, write(chunk) { this.text += chunk; seen?.push(String(chunk)); return true; }});
   const stdout = collect(), stderr = collect();
   stdin.isTTY = terminal;
   const home = await mkdtemp(join(tmpdir(), 'relaycade-home-'));
@@ -61,27 +62,30 @@ test('an unknown command or flag is exit 2 with the usage line', async () => {
   }
 });
 
-test('publish prints the page, the review status and the id', () => withSite({}, async site => {
-  const {code, out, err} = await cli(['publish', 'game.html', ...listing, '--consent'], {site, cwd:await project()});
+test('publish prints what it sends, the page, the review status and the id', () => withSite({}, async site => {
+  const cwd = await project(), {code, out, err} = await cli(['publish', 'game.html', ...listing, '--consent'], {site, cwd});
   const id = site.games[0].id;
   assert.deepEqual([code, err], [0, '']);
-  assert.match(out, /^Submitted "Lantern Run" to Relaycade/);
+  assert.ok(out.startsWith('Sending ' + join(cwd, 'game.html') + ', ' + page.length + ' bytes.\nSubmitted "Lantern Run" to Relaycade for review.\n'), out);
   for (const words of ['Page:   ' + site.url + '/g/' + id, 'Review: waiting for review', 'Id:     ' + id, 'A person checks every game', '"id": "' + id + '"']) assert.ok(out.includes(words), words);
   assert.ok(!out.includes(site.token));
 }));
 
 test('publish --json prints one object', () => withSite({}, async site => {
-  const {code, out} = await cli(['publish', 'game.html', ...listing, '--consent', '--json'], {site, cwd:await project()});
-  const id = site.games[0].id;
+  const cwd = await project(), {code, out} = await cli(['publish', 'game.html', ...listing, '--consent', '--json'], {site, cwd});
+  const id = site.games[0].id, result = JSON.parse(out);
   assert.equal(code, 0);
-  assert.deepEqual(JSON.parse(out), {action:'submitted', id, page:site.url + '/g/' + id, status:'waiting_for_review',
-    message:'Submitted. A person checks every game before it is listed; until then only the creator can open its page.', notes:[]});
+  assert.equal(result.notes.length, 1);
+  assert.ok(result.notes[0].includes('--id ' + id));
+  assert.deepEqual({...result, notes:[]}, {action:'submitted', id, page:site.url + '/g/' + id, status:'waiting_for_review',
+    message:'Submitted. A person checks every game before it is listed; until then only the creator can open its page.',
+    sent:{from:join(cwd, 'game.html'), bytes:page.length}, notes:[]});
 }));
 
 test('publishing again says the game was updated', () => withSite({games:[listed]}, async site => {
   const {code, out} = await cli(['publish', 'game.html', '--title', 'Lantern Run'], {site, cwd:await project()});
   assert.equal(code, 0);
-  assert.match(out, /^Updated "Lantern Run" on Relaycade/);
+  assert.match(out, /^Sending .*game\.html, \d+ bytes\.\nUpdated "Lantern Run" on Relaycade/);
   assert.ok(out.includes('Review: listed'));
   assert.ok(!out.includes('"id":'));
 }));
@@ -130,7 +134,9 @@ test('a token of the wrong shape is exit 3 and is not echoed', () => withSite({}
 test('a refusal is exit 1 on stderr, and with --json also {error, field} on stdout', () => withSite({}, async site => {
   const cwd = await project(), args = ['publish', 'game.html', ...listing, '--genre', 'Jumping', '--consent'];
   const plain = await cli(args, {site, cwd});
-  assert.deepEqual([plain.code, plain.out], [1, '']);
+  assert.equal(plain.code, 1);
+  // Only what it set out to send; the refusal is on stderr.
+  assert.match(plain.out, /^Sending [^\n]*\n$/);
   assert.match(plain.err, /Choose a genre\. Genres: Action, Platformers, Racing\./);
   const json = await cli([...args, '--json'], {site, cwd});
   assert.equal(json.code, 1);
@@ -242,6 +248,42 @@ test('login takes a token from a pipe that stays open after it', () => withSite(
   const {code, home} = await cli(['login'], {site, env:{RELAYCADE_TOKEN:''}, stdin:open, wait:5000});
   assert.equal(code, 0);
   assert.equal(await readFile(tokenFile({XDG_CONFIG_HOME:home}), 'utf8'), token + '\n');
+}));
+
+// A terminal shows what is typed unless it is told not to, and a token on screen ends up in recordings and scrollback.
+test('at a terminal, login reads the token without showing it', () => withSite({}, async site => {
+  const stdin = new PassThrough(), modes = [], seen = [];
+  stdin.setRawMode = mode => { modes.push(mode); seen.push(mode ? 'echo off' : 'echo on'); return stdin; };
+  // As a terminal sends a paste in raw mode: the characters, a mistyped one rubbed out, then Enter as a carriage return.
+  stdin.write(token + 'x\u007f\r');
+  const login = await cli(['login'], {site, env:{RELAYCADE_TOKEN:''}, stdin, terminal:true, seen});
+  assert.deepEqual([login.code, login.err], [0, '']);
+  assert.deepEqual(modes, [true, false]);
+  // Echo goes off before the prompt appears, so a token that arrives the moment it does is not shown either.
+  assert.ok(seen.indexOf('echo off') < seen.findIndex(text => text.includes('Paste the agent token')), seen.join(' | '));
+  assert.equal(await readFile(tokenFile({XDG_CONFIG_HOME:login.home}), 'utf8'), token + '\n');
+  assert.ok(login.out.includes('Paste the agent token'));
+  assert.match(login.out, /not shown/);
+  assert.ok(!login.out.includes(token));
+}));
+
+test('at a terminal, Ctrl-C at the token prompt saves nothing', () => withSite({}, async site => {
+  const stdin = new PassThrough(), modes = [];
+  stdin.setRawMode = mode => { modes.push(mode); return stdin; };
+  stdin.write(token.slice(0, 20) + '\u0003');
+  const login = await cli(['login'], {site, env:{RELAYCADE_TOKEN:''}, stdin, terminal:true});
+  assert.equal(login.code, 3);
+  assert.deepEqual(modes, [true, false]);
+  await assert.rejects(readFile(tokenFile({XDG_CONFIG_HOME:login.home})));
+  assert.deepEqual(tools(site), []);
+}));
+
+test('an unnamed project folder is exit 2', () => withSite({}, async site => {
+  const cwd = await folder({'index.html':page, 'cover.png':png, 'package.json':'{}'});
+  const {code, err} = await cli(['publish', ...listing, '--consent'], {site, cwd});
+  assert.equal(code, 2);
+  assert.match(err, /package\.json/);
+  assert.equal((await cli(['publish', '.', ...listing, '--consent'], {site, cwd})).code, 0);
 }));
 
 test('the bin file runs', async () => {

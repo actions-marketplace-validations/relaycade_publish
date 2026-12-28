@@ -9,7 +9,7 @@ inputs:
     description: The creator's Relaycade agent token, made at https://relaycade.com/me/account. Keep it in a repository secret and pass that.
     required: true
   path:
-    description: The folder your web build writes (index.html at its top), a .zip, or one .html file. Left out, it is "build" in relaycade.json, and then the repository's root.
+    description: The folder your web build writes (index.html at its top), a .zip, or one .html file. Left out, it is "build" in relaycade.json, and then the repository's root, which is refused if it holds package.json. Every file in a published folder is served to players.
   title:
     description: The game's title, 64 characters or fewer. The first run submits the game; later runs update the creator's game with this title.
   genre:
@@ -47,4 +47,4 @@ outputs:
     description: What this run did, which is submitted or updated.
 runs:
   using: node24
-  main: src/action.js
+  main: src/main.js

@@ -8,11 +8,21 @@ permissions:
   contents: read
 
 jobs:
+  # Creators run the command on their own computers, so the suite runs on all three systems.
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         node: [20, 22, 24]
+        include:
+          - os: windows-latest
+            node: 20
+          - os: windows-latest
+            node: 24
+          - os: macos-latest
+            node: 24
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -28,11 +38,12 @@ jobs:
       - name: Start a stand-in for relaycade.com
         run: |
           node --input-type=module -e "
-            import { appendFileSync } from 'node:fs';
+            import { appendFileSync, writeFileSync } from 'node:fs';
             import { fakeSite } from './test/fake-site.js';
             const site = await fakeSite();
             appendFileSync(process.env.GITHUB_ENV, 'RELAYCADE_URL=' + site.url + '\nSTAND_IN_TOKEN=' + site.token + '\n');
-            setInterval(() => {}, 60000);
+            // What the stand-in was asked, for the last step to read.
+            setInterval(() => writeFileSync('stand-in-calls.json', JSON.stringify(site.calls.map(call => ({tool:call.tool, args:{...call.args, html:undefined, cover_base64:undefined}})))), 300);
           " &
           for try in 1 2 3 4 5 6 7 8 9 10; do grep -q RELAYCADE_URL "$GITHUB_ENV" && break; sleep 1; done
           grep -q RELAYCADE_URL "$GITHUB_ENV"
@@ -50,6 +61,10 @@ jobs:
           genre: Platformers
           pitch: Proves the Action runs from a checkout.
           cover: cover.png
+          tech-stack: Plain HTML
+          promo-links: |
+            https://example.com/studio
+            https://example.com/game
           consent: true
       - id: second
         uses: ./
@@ -63,3 +78,8 @@ jobs:
           test "${{ steps.first.outputs.status }}" = waiting_for_review
           test "${{ steps.second.outputs.action }}" = updated
           test "${{ steps.second.outputs.id }}" = "${{ steps.first.outputs.id }}"
+          sleep 1
+          cat stand-in-calls.json
+          # Inputs with a hyphen in their names arrived.
+          grep -q '"tech_stack":"Plain HTML"' stand-in-calls.json
+          grep -q '"promo_links":\["https://example.com/studio","https://example.com/game"\]' stand-in-calls.json
