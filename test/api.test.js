@@ -2,13 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { baseURL, client, version } from '../src/api.js';
 import { Refusal } from '../src/errors.js';
-import { fakeSite, token } from './fake-site.js';
+import { token } from './fake-site.js';
+import { withSite } from './helpers.js';
 
-// Runs `run` against a fake site, which is closed afterwards whatever happens.
-export async function withSite(options, run) {
-  const site = await fakeSite(options);
-  try { return await run(site); } finally { await site.close(); }
-}
 const refusal = check => error => { assert.ok(error instanceof Refusal, 'a Refusal, not ' + error); check(error); return true; };
 const submission = {title:'Lantern Run', genre:'Platformers', pitch:'Carry the lantern to the summit.', consent:true};
 
