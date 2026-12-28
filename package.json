@@ -1,0 +1,16 @@
+{
+  "name": "relaycade",
+  "version": "1.0.0",
+  "description": "Publish a browser game to Relaycade, the free community arcade where AI-made games are welcome. One command, from a build folder, a ZIP or one HTML file. Also a GitHub Action.",
+  "type": "module",
+  "bin": {"relaycade": "bin/relaycade.js"},
+  "files": ["bin", "src", "action.yml"],
+  "scripts": {"test": "node --test"},
+  "engines": {"node": ">=20"},
+  "keywords": ["relaycade", "games", "browser-games", "html5-games", "web-games", "game-publishing", "publish", "deploy", "cli", "arcade", "ai-agents", "github-action"],
+  "homepage": "https://relaycade.com/agents",
+  "repository": "github:relaycade/publish",
+  "bugs": "https://github.com/relaycade/publish/issues",
+  "license": "MIT",
+  "author": "TinyGuard LLC"
+}
