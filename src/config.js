@@ -31,7 +31,7 @@ export function tokenFile(env = process.env, platform = process.platform) {
 }
 
 // The token as the site wants it, or a refusal that never repeats what was given.
-function checked(text) {
+export function checkToken(text) {
   const token = String(text ?? '').trim().toLowerCase();
   if (!tokenShape.test(token)) throw new Refusal('That is not a Relaycade agent token: one starts with rca_ and has 64 more characters. Make one on your Relaycade account page (' + home + '/me/account).', {exit:3});
   return token;
@@ -41,12 +41,12 @@ function checked(text) {
 export async function findToken(env = process.env) {
   let given = (env.RELAYCADE_TOKEN ?? '').trim();
   if (!given) try { given = (await readFile(tokenFile(env), 'utf8')).trim(); } catch {}
-  return given ? checked(given) : null;
+  return given ? checkToken(given) : null;
 }
 
 // Saves the token where only this user can read it, and says where.
 export async function saveToken(token, env = process.env) {
-  const file = tokenFile(env), text = checked(token) + '\n';
+  const file = tokenFile(env), text = checkToken(token) + '\n';
   await mkdir(dirname(file), {recursive:true, mode:0o700});
   await writeFile(file, text, {mode:0o600});
   await chmod(file, 0o600);
