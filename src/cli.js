@@ -85,7 +85,8 @@ function whole(text, flag) {
 }
 
 // Runs one command and gives back its exit code. Everything it reads and writes comes in here, so tests can stand in.
-export async function run(argv, {env = process.env, cwd = process.cwd(), stdin = process.stdin, stdout = process.stdout, stderr = process.stderr} = {}) {
+// wait: how long login waits, in milliseconds, for a token to arrive on stdin when there is no terminal.
+export async function run(argv, {env = process.env, cwd = process.cwd(), stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, wait = 15000} = {}) {
   const say = text => stdout.write(text + '\n'), json = argv.includes('--json');
   const terminal = !!(stdin.isTTY && stdout.isTTY);
 
@@ -96,6 +97,18 @@ export async function run(argv, {env = process.env, cwd = process.cwd(), stdin =
     try {
       return await new Promise(resolve => { lines.once('close', () => setImmediate(resolve, '')); lines.question(prompt).then(resolve, () => resolve('')); });
     } finally { lines.close(); }
+  }
+  // The first line that arrives on stdin, or everything before it ends. An agent's shell often leaves stdin open and
+  // silent, so this gives up after `wait` rather than hang.
+  function piped() {
+    return new Promise(resolve => {
+      let text = '';
+      const finish = () => { clearTimeout(timer); stdin.off('data', take); stdin.off('end', finish); stdin.pause(); resolve(text); };
+      const take = chunk => { text += chunk; if (text.includes('\n')) finish(); };
+      const timer = setTimeout(finish, wait);
+      stdin.on('data', take);
+      stdin.once('end', finish);
+    });
   }
   const tokenHelp = base => 'Make an agent token on your Relaycade account page (' + base + '/me/account), then set it as RELAYCADE_TOKEN or run: relaycade login';
   async function signedIn(base) {
@@ -179,9 +192,8 @@ export async function run(argv, {env = process.env, cwd = process.cwd(), stdin =
       if (positionals.length) throw usage('login takes no arguments. It reads the token from the terminal or from stdin.');
       const base = baseURL(env);
       if (terminal) say('Make an agent token on your Relaycade account page: ' + base + '/me/account');
-      let typed = '';
-      if (terminal) typed = await ask('Paste the agent token: '); else for await (const chunk of stdin) typed += chunk;
-      if (!typed.trim()) throw new Refusal('No token was given. ' + tokenHelp(base), {exit:3});
+      const typed = terminal ? await ask('Paste the agent token: ') : await piped();
+      if (!typed.trim()) throw new Refusal('No token arrived. Type it at a terminal, pipe it in (relaycade login < token.txt), or skip login and set RELAYCADE_TOKEN. ' + tokenHelp(base), {exit:3});
       const token = checkToken(typed), {games = []} = await client({token, base}).tool('check_review_status');
       const file = await saveToken(token, env);
       if (json) return say(JSON.stringify({saved:true, file, games:games.length}));

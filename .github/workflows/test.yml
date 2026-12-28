@@ -1,0 +1,65 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test
+
+  # Runs the Action itself from this checkout, against a stand-in for relaycade.com.
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start a stand-in for relaycade.com
+        run: |
+          node --input-type=module -e "
+            import { appendFileSync } from 'node:fs';
+            import { fakeSite } from './test/fake-site.js';
+            const site = await fakeSite();
+            appendFileSync(process.env.GITHUB_ENV, 'RELAYCADE_URL=' + site.url + '\nSTAND_IN_TOKEN=' + site.token + '\n');
+            setInterval(() => {}, 60000);
+          " &
+          for try in 1 2 3 4 5 6 7 8 9 10; do grep -q RELAYCADE_URL "$GITHUB_ENV" && break; sleep 1; done
+          grep -q RELAYCADE_URL "$GITHUB_ENV"
+      - name: Make a small game
+        run: |
+          mkdir game
+          printf '<!doctype html><title>Stand-in</title><p>Hello.</p>' > game/index.html
+          printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' | base64 -d > cover.png
+      - id: first
+        uses: ./
+        with:
+          token: ${{ env.STAND_IN_TOKEN }}
+          path: game
+          title: Stand-in Game
+          genre: Platformers
+          pitch: Proves the Action runs from a checkout.
+          cover: cover.png
+          consent: true
+      - id: second
+        uses: ./
+        with:
+          token: ${{ env.STAND_IN_TOKEN }}
+          path: game
+          title: Stand-in Game
+      - name: The first run submitted and the second updated the same game
+        run: |
+          test "${{ steps.first.outputs.action }}" = submitted
+          test "${{ steps.first.outputs.status }}" = waiting_for_review
+          test "${{ steps.second.outputs.action }}" = updated
+          test "${{ steps.second.outputs.id }}" = "${{ steps.first.outputs.id }}"

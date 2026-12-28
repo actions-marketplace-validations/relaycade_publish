@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { readFile, writeFile, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { run } from '../src/cli.js';
@@ -21,11 +21,12 @@ const tools = site => site.calls.map(call => call.tool);
 
 // Runs the command as a person or an agent would, and gives back what it printed and its exit code.
 // site: the fake site to talk to, with its token. typed: what arrives on stdin. terminal: stdin and stdout are a terminal.
-async function cli(args, {site, cwd, env, typed = '', terminal = false} = {}) {
+async function cli(args, {site, cwd, env, typed = '', terminal = false, stdin = Readable.from([typed]), wait} = {}) {
   const collect = () => ({text:'', isTTY:terminal, write(chunk) { this.text += chunk; return true; }});
-  const stdout = collect(), stderr = collect(), stdin = Object.assign(Readable.from([typed]), {isTTY:terminal});
+  const stdout = collect(), stderr = collect();
+  stdin.isTTY = terminal;
   const home = await mkdtemp(join(tmpdir(), 'relaycade-home-'));
-  const code = await run(args, {cwd:cwd ?? home, stdin, stdout, stderr,
+  const code = await run(args, {cwd:cwd ?? home, stdin, stdout, stderr, wait,
     env:{XDG_CONFIG_HOME:home, HOME:home, ...(site ? {RELAYCADE_URL:site.url, RELAYCADE_TOKEN:site.token} : {}), ...env}});
   return {code, out:stdout.text, err:stderr.text, home};
 }
@@ -223,6 +224,24 @@ test('login saves nothing when the site refuses the token or none is given', () 
   const empty = await cli(['login'], {site, env:{RELAYCADE_TOKEN:''}, typed:''});
   assert.equal(empty.code, 3);
   assert.ok(empty.err.includes(site.url + '/me/account'));
+}));
+
+test('login gives up when nothing arrives on stdin, rather than wait for ever', () => withSite({}, async site => {
+  const open = new PassThrough();
+  const {code, err, home} = await cli(['login'], {site, env:{RELAYCADE_TOKEN:''}, stdin:open, wait:30});
+  assert.equal(code, 3);
+  assert.match(err, /relaycade login < /);
+  assert.ok(err.includes('RELAYCADE_TOKEN'));
+  await assert.rejects(readFile(tokenFile({XDG_CONFIG_HOME:home})));
+  assert.deepEqual(site.calls, []);
+}));
+
+test('login takes a token from a pipe that stays open after it', () => withSite({}, async site => {
+  const open = new PassThrough();
+  open.write(token + '\n');
+  const {code, home} = await cli(['login'], {site, env:{RELAYCADE_TOKEN:''}, stdin:open, wait:5000});
+  assert.equal(code, 0);
+  assert.equal(await readFile(tokenFile({XDG_CONFIG_HOME:home}), 'utf8'), token + '\n');
 }));
 
 test('the bin file runs', async () => {
